@@ -1,0 +1,10 @@
+# Harness / probe (local) — needed to call the Claude API.
+anthropic>=0.40
+
+# Scientific stack — these run IN THE SANDBOX, not locally. Listed so the engine
+# can also be run outside the API for testing. Install locally only if needed.
+numpy
+pandas
+statsmodels
+matplotlib
+seaborn
