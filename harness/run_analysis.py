@@ -45,14 +45,20 @@ BETAS = ["code-execution-2025-08-25", "skills-2025-10-02", "files-api-2025-04-14
 
 
 def _zip_skill(skill_dir: str) -> bytes:
-    """Zip the skill bundle (SKILL.md at the root) for upload."""
+    """Zip the skill bundle for upload.
+
+    The Skills API requires every file to live under a single top-level folder,
+    so we nest everything under the skill directory's name (e.g.
+    `causal-intervention/SKILL.md`), not at the zip root.
+    """
     buf = io.BytesIO()
     root = os.path.abspath(skill_dir)
+    top = os.path.basename(root.rstrip("/"))
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for dirpath, _, files in os.walk(root):
             for fn in files:
                 full = os.path.join(dirpath, fn)
-                arc = os.path.relpath(full, root)
+                arc = os.path.join(top, os.path.relpath(full, root))
                 z.write(full, arc)
     return buf.getvalue()
 
@@ -65,7 +71,7 @@ def upload_skill(client: anthropic.Anthropic) -> str:
     """
     zip_bytes = _zip_skill(SKILL_DIR)
     skill = client.beta.skills.create(
-        display_title="Causal Intervention Analysis",
+        display_name="Causal Intervention Analysis",
         files=[("skill.zip", zip_bytes, "application/zip")],
         betas=["skills-2025-10-02"],
     )
