@@ -32,7 +32,20 @@ original is at `~/Library/Application Support/Claude/claude_desktop_config.json.
 **You only need to: fully quit and reopen Claude Desktop** (Cmd-Q, not just close the window),
 then start a new chat. You should see `causal-agent` under the tools/connectors (🔌) menu.
 
-### Demo prompts to try
+### Direct invocation (slash / command menu)
+
+The server exposes three **prompts**, which appear in Claude Desktop's command menu
+(the `/` or `+` picker, usually shown as the connector name `causal-agent`):
+
+- **`/example`** `(name)` — full coached walkthrough of a baked-in example
+  (`d1_real_effect` | `d2_null_effect` | `d3_contaminated_control`).
+- **`/analyze`** `(outcome_col, control_cols, intervention_date, source)` — analyze your own data.
+- **`/explain`** `()` — coach me on what causal inference is and how the tool works.
+
+(Tools — `list_examples`, `causal_diagnose`, `causal_estimate` — are called by Claude, not
+invoked directly; the prompts above are the user-facing entry points.)
+
+### Demo prompts to try (plain chat, no command needed)
 
 1. **Coached walkthrough (happy path):**
    > "I'm new to causal inference. Walk me through the d1 example and tell me if the intervention had an effect."
