@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import pathlib
+import tempfile
 
 import numpy as np
 import pandas as pd
@@ -124,6 +127,68 @@ async def main() -> None:
         assert r["blocked"] is False, f"monthly data was rejected: {r.get('reason')}"
         assert r["effect_detected"] is True
         passed.append("T-freq monthly data handled end-to-end (frequency fix)")
+
+        # --- fetch_data (file:// — no external network) -> dataset_id -> estimate ---
+        d1_csv = os.path.join(os.path.dirname(__file__), "..", "skills",
+                              "causal-intervention", "assets", "examples", "d1_real_effect.csv")
+        d1_url = pathlib.Path(os.path.abspath(d1_csv)).as_uri()
+        fd = _data(await c.call_tool("fetch_data", {"url": d1_url}))
+        print("\n[fetch_data d1] ok:", fd["ok"], "| id:", fd["dataset_id"],
+              "| cols:", [col["name"] for col in fd["columns"]], "| date_cols:", fd["date_columns"])
+        assert fd["ok"] is True and fd["n_rows"] > 0
+        assert "date" in fd["date_columns"] and len(fd["preview"]) > 0
+        dsid = fd["dataset_id"]
+
+        r = _first_dict(_data(await c.call_tool("causal_estimate", {
+            **COLS, "dataset_id": dsid, "make_chart": False})))
+        print("[dataset_id estimate] blocked:", r.get("blocked"), "| effect:", r.get("average_effect"),
+              "| detected:", r.get("effect_detected"))
+        assert r["blocked"] is False and r["effect_detected"] is True
+        assert 8.0 <= r["average_effect"] <= 16.0
+        passed.append("T-fetch fetch_data->dataset_id->estimate (file://)")
+
+        # --- fetch_data with a non-'date' date column -> date_col wiring ---
+        tmp = pathlib.Path(tempfile.gettempdir()) / "causal_obsdate.csv"
+        pd.read_csv(d1_csv).rename(columns={"date": "observation_date"}).to_csv(tmp, index=False)
+        fd2 = _data(await c.call_tool("fetch_data", {"url": tmp.as_uri()}))
+        print("\n[fetch_data renamed] date_cols:", fd2["date_columns"])
+        assert "observation_date" in fd2["date_columns"]
+        r = _first_dict(_data(await c.call_tool("causal_estimate", {
+            **COLS, "dataset_id": fd2["dataset_id"], "date_col": "observation_date",
+            "make_chart": False})))
+        print("[date_col estimate] blocked:", r.get("blocked"), "| effect:", r.get("average_effect"))
+        assert r["blocked"] is False and r["effect_detected"] is True
+        passed.append("T-datecol fetch_data + non-default date_col")
+
+        # --- artifact_html: self-contained notebook page, data embedded, code cells ---
+        r = _first_dict(_data(await c.call_tool("causal_estimate", {**COLS, "example_name": "d1"})))
+        assert "Image" not in type(r).__name__  # make_chart defaults off -> plain dict, no PNG
+        rep = r["report"]
+        html = rep["artifact_html"]
+        checks = {
+            "doctype": html.lstrip().lower().startswith("<!doctype html"),
+            "self_closed": html.rstrip().endswith("</html>"),
+            "has_style": "<style>" in html,
+            "has_data_blob": "const DATA = {" in html,
+            "data_injected": '"series"' in html and '"observed"' in html,
+            "no_placeholder": "__DATA__" not in html and "__BODY__" not in html,
+            "chart_main": 'id="chart-main"' in html,
+            "chart_gap": 'id="chart-gap"' in html,
+            "code_cells": html.count('<details class="code">') >= 4,
+            "toggle": 'id="toggle"' in html,
+            "no_external": ("http://" not in html and "https://" not in html
+                            and "www." not in html),
+            "verdict_present": rep["verdict"] in html,
+        }
+        print("\n[artifact_html] len:", len(html), "| code cells:",
+              html.count('<details class="code">'))
+        for k, v in checks.items():
+            print(f"   {'ok ' if v else 'FAIL'} {k}")
+        assert all(checks.values()), [k for k, v in checks.items() if not v]
+        out = pathlib.Path(tempfile.gettempdir()) / "causal_artifact_d1.html"
+        out.write_text(html, encoding="utf-8")
+        print("   wrote", out)
+        passed.append("T-artifact self-contained notebook HTML (data + code cells + charts)")
 
         print("\n==================== RESULTS ====================")
         for p in passed:

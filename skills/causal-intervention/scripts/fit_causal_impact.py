@@ -82,12 +82,28 @@ def estimate_impact(
     ci_post = fc.conf_int(alpha=alpha)          # shape (n_post, 2)
     lo_post, hi_post = ci_post[:, 0], ci_post[:, 1]
 
-    # In-sample fitted values for the pre-period (for a continuous plot line).
-    pred_pre = res.fittedvalues
+    # In-sample prediction for the pre-period — point estimate AND interval — so a
+    # plot can show how well the model fits BEFORE the intervention. This is a core
+    # CausalImpact diagnostic: pre-intervention, the observed series should track the
+    # prediction and sit inside the band; if it doesn't, the model fits poorly and the
+    # post-period counterfactual is not trustworthy.
+    pre_pred = res.get_prediction()
+    pred_pre = np.asarray(pre_pred.predicted_mean, dtype=float)
+    ci_pre = np.asarray(pre_pred.conf_int(alpha=alpha), dtype=float)
+    lo_pre, hi_pre = ci_pre[:, 0].copy(), ci_pre[:, 1].copy()
+
+    # Blank out the diffuse-initialization warm-up: the Kalman filter's first
+    # prediction(s) come from the diffuse prior and are not yet meaningful (they
+    # otherwise spike the plot). nobs_diffuse says how many to drop (at least 1).
+    burn = int(getattr(res, "nobs_diffuse", 0) or getattr(res, "loglikelihood_burn", 0) or 0)
+    burn = max(burn, 1)
+    pred_pre[:burn] = np.nan
+    lo_pre[:burn] = np.nan
+    hi_pre[:burn] = np.nan
 
     predicted = np.concatenate([pred_pre, pred_post])
-    lower = np.concatenate([np.full(intervention_index, np.nan), lo_post])
-    upper = np.concatenate([np.full(intervention_index, np.nan), hi_post])
+    lower = np.concatenate([lo_pre, lo_post])
+    upper = np.concatenate([hi_pre, hi_post])
 
     # Pointwise effect over the post period.
     pointwise = y_arr[post] - pred_post

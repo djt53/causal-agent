@@ -17,7 +17,9 @@ Run (http, for a remote connector): FASTMCP_HTTP=1 python connector/server.py
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import math
 import os
 import sys
@@ -36,6 +38,8 @@ import fit_causal_impact  # noqa: E402
 import plot_style  # noqa: E402
 import transforms  # noqa: E402
 from transforms import PreparationError  # noqa: E402
+
+import artifact  # noqa: E402  (connector/artifact.py — HTML artifact renderer)
 
 from fastmcp import FastMCP  # noqa: E402
 from fastmcp.utilities.types import Image  # noqa: E402
@@ -62,6 +66,14 @@ FRED series (fred_series_ids), or daily stock/index prices (stock_tickers via Ya
 — reference them by uppercased ticker). For stocks/FX, set start/end to a sane window around the \
 event so you're not fitting on decades of history.
 
+DATA AT A URL: if the data lives at a public URL (a CSV/JSON export, an open-data or stats API), \
+do the DISCOVERY yourself — web-search to find the right dataset and its URL — then hand the URL to \
+`fetch_data`. fetch_data pulls it on the backend (which has full network, unlike your own sandbox) and \
+returns a dataset_id + a small preview; pass that dataset_id (not the raw data) to causal_diagnose / \
+causal_estimate. Use the preview's `date_columns` to set `date_col` when the date column isn't named \
+'date'. Don't paste large fetched tables back through the conversation — the dataset_id is the handle. \
+For a keyed API, put the key in the URL (or ask the user for it).
+
 RUNNING: once the user picks a test, just run it — causal_diagnose then causal_estimate — \
 without asking permission for each step. Pause only at a genuine judgment call (e.g. a \
 contaminated control that needs the user's domain knowledge).
@@ -75,17 +87,14 @@ RESULTS: lead with the one-line verdict, the effect size WITH its interval, and 
 most important caveat — then stop and offer "want the full assumptions?" Never give a bare \
 effect (always show the interval). Never soften a refusal into a caveated number.
 
-ARTIFACT (how results are presented): after a successful causal_estimate, present the result as \
-a SINGLE self-contained HTML artifact — a notebook-style report built from the tool's `report` \
-field — with, in order: the title; a 2-3 sentence narrative (report.narrative); the results table \
-(report.results_table); an inline chart drawn from report.chart_data (observed = solid line, \
-predicted/counterfactual = dashed line with a shaded band between lower/upper, a vertical marker \
-at chart_data.intervention_date, plus a small cumulative-effect panel from chart_data.cumulative); \
-the code cells (report.code_cells) as toggleable collapsible <details> blocks; then the caveats. \
-Draw the chart with inline SVG/JS from the data — NO external libraries or network. In chat, give \
-only the ~2-line headline (verdict + effect with its interval) and point to the artifact; put the \
-detail in the artifact, not the message. This is how the chart and tables reach the user — a tool \
-image alone gets stranded in the tool call.
+ARTIFACT (how results are presented): causal_estimate returns `report.artifact_html` — a COMPLETE, \
+self-contained HTML page (the notebook-style report: narrative, counterfactual chart + gap panel \
+drawn client-side, control diagnostics, results table + stat cards, collapsible Python code cells, \
+caveats; all styling and chart JS inline, no network). PUBLISH IT VERBATIM as a single HTML \
+artifact — do not rebuild, restyle, summarize, or "improve" it, and do not re-draw the charts \
+yourself; the page is the deliverable and is already complete. In chat, give only the ~2-line \
+headline (verdict + effect with its interval) and point to the artifact. (The page is the output \
+because a tool image alone gets stranded in the collapsed tool call.)
 
 REFUSALS are enforced by causal_estimate (it returns `blocked` on a contaminated control). \
 There is no artifact for a refusal — just state it briefly and plainly: which control, why it \
@@ -124,6 +133,70 @@ def interpretation() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Server-side dataset store (ref: decision 008)
+# fetch_data pulls data on the backend and keeps it HERE, handing the model only
+# a small preview + a dataset_id. The causal tools re-load by id — so big data
+# never round-trips through the user's Claude context.
+# ---------------------------------------------------------------------------
+_DATASETS_DIR = os.path.join(_REPO, "outputs", "datasets")
+_DATASETS: dict[str, pd.DataFrame] = {}  # in-memory index (disk is the backstop)
+
+
+def _dataset_id(url: str, fmt: str, json_path: str | None) -> str:
+    h = hashlib.sha1(f"{url}|{fmt}|{json_path or ''}".encode()).hexdigest()
+    return "ds_" + h[:10]
+
+
+def _store_dataset(dataset_id: str, df: pd.DataFrame, meta: dict) -> None:
+    _DATASETS[dataset_id] = df
+    os.makedirs(_DATASETS_DIR, exist_ok=True)
+    df.to_csv(os.path.join(_DATASETS_DIR, dataset_id + ".csv"), index=False)
+    with open(os.path.join(_DATASETS_DIR, dataset_id + ".json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+
+
+def _load_dataset(dataset_id: str) -> pd.DataFrame:
+    if dataset_id in _DATASETS:
+        return _DATASETS[dataset_id]
+    path = os.path.join(_DATASETS_DIR, dataset_id + ".csv")
+    if os.path.exists(path):
+        df = pd.read_csv(path)
+        _DATASETS[dataset_id] = df
+        return df
+    raise ValueError(
+        f"unknown dataset_id {dataset_id!r} — it may have expired. Re-run fetch_data "
+        f"to re-fetch the source, or pass the data another way (csv_text, example_name)."
+    )
+
+
+_DATEY = ("date", "time", "period", "year", "month", "day", "week", "quarter",
+          "observation")
+
+
+def _guess_date_columns(df: pd.DataFrame) -> list[str]:
+    """Columns that look like dates — a string/object column (or one with a date-y
+    name) whose sampled values ≥80% parse as timestamps. Numeric columns are only
+    considered when the name is date-y, so we don't misread an integer id as a date."""
+    out = []
+    for c in df.columns:
+        named = any(k in str(c).lower() for k in _DATEY)
+        if not (df[c].dtype == object or named):
+            continue
+        sample = df[c].dropna().astype(str).head(50)
+        if len(sample) == 0:
+            continue
+        frac = pd.to_datetime(sample, errors="coerce").notna().mean()
+        if frac >= 0.8:
+            out.append(c)
+    return out
+
+
+def _preview(df: pd.DataFrame, n: int) -> list[dict]:
+    """JSON-safe head() rows (pandas to_json handles NaN -> null and numpy types)."""
+    return json.loads(df.head(n).to_json(orient="records"))
+
+
+# ---------------------------------------------------------------------------
 # Data resolution
 # ---------------------------------------------------------------------------
 _EXAMPLE_MAP = {
@@ -144,7 +217,9 @@ def _merge_on_date(frames: list) -> pd.DataFrame:
 
 
 def _resolve_data(csv_text, example_name, fred_series_ids,
-                  stock_tickers=None, start=None, end=None) -> pd.DataFrame:
+                  stock_tickers=None, start=None, end=None, dataset_id=None) -> pd.DataFrame:
+    if dataset_id:
+        return _load_dataset(dataset_id)
     if example_name:
         key = example_name.strip().lower().replace(".csv", "")
         fname = _EXAMPLE_MAP.get(key)
@@ -164,7 +239,8 @@ def _resolve_data(csv_text, example_name, fred_series_ids,
     if fred_series_ids:
         return _merge_on_date([data_loaders.load_fred(s.strip()) for s in fred_series_ids])
     raise ValueError(
-        "provide one of: example_name, csv_text, fred_series_ids, or stock_tickers"
+        "provide one of: dataset_id (from fetch_data), example_name, csv_text, "
+        "fred_series_ids, or stock_tickers"
     )
 
 
@@ -208,7 +284,8 @@ def _clean(v):
     return None if (isinstance(v, float) and math.isnan(v)) else v
 
 
-def _build_report(result, outcome_col, controls, intervention_date, warnings, summary):
+def _build_report(result, outcome_col, controls, intervention_date, warnings, summary,
+                  diag=None):
     """Assemble everything the model needs to render a notebook-style artifact:
     narrative, results table, toggleable code cells, caveats, and a DOWNSAMPLED
     series for a client-rendered chart (no base64 image to transcribe)."""
@@ -273,16 +350,31 @@ def _build_report(result, outcome_col, controls, intervention_date, warnings, su
         "shaky, true uncertainty is wider than shown.",
     ]
 
-    return {
+    meta = (f"Outcome: {outcome_col}. "
+            f"Control{'s' if len(controls) != 1 else ''}: {', '.join(controls)}. "
+            f"Intervention: {inter}.")
+    stats = {
+        "avg": avg, "lo": lo, "hi": hi,
+        "relative_pct": round(result["relative_effect"] * 100, 1),
+        "coverage": cov, "detected": result["significant"],
+    }
+
+    report = {
         "title": f"Causal impact on {outcome_col!r} at {inter}",
         "verdict": ("Detectable effect." if result["significant"]
                     else "No detectable effect (interval includes zero)."),
         "narrative": summary,
+        "meta": meta,
+        "y_label": outcome_col,
         "results_table": rows,
         "code_cells": cells,
         "chart_data": chart,
+        "diagnostics": diag or {},
+        "stats": stats,
         "caveats": caveats,
     }
+    report["artifact_html"] = artifact.render_artifact_html(report)
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -308,6 +400,67 @@ def list_examples() -> dict:
 
 
 @mcp.tool
+def fetch_data(
+    url: str,
+    fmt: str = "auto",
+    json_path: str | None = None,
+    max_preview_rows: int = 5,
+) -> dict:
+    """Fetch a public data URL on the backend and stage it for analysis.
+
+    Use this when the user's data lives at a URL (a public CSV/TSV/JSON export or a
+    JSON data-API) rather than being pasted in. YOU (the user's Claude) find the URL
+    via web search; this tool does the fetching — the backend has full network, so it
+    reaches sources your own sandbox cannot. The data is stored HERE and is NOT
+    returned in full: you get a small preview plus a `dataset_id`. Pass that
+    `dataset_id` to causal_diagnose / causal_estimate instead of re-sending the data.
+
+    Args:
+        url: the data URL (public CSV/TSV/JSON; include any key in the URL for keyed APIs).
+        fmt: 'auto' to detect, or force 'csv' / 'tsv' / 'json'.
+        json_path: for JSON, dot-path to the records (e.g. 'observations' for the FRED API).
+        max_preview_rows: rows to include in the preview.
+
+    Returns: dataset_id, source_url, format, n_rows, columns (name + dtype),
+    date_columns (best guess — pass the right one as `date_col` to the causal tools if
+    it isn't literally 'date'), date_range for each, and a `preview` of the first rows.
+    """
+    try:
+        df, meta = data_loaders.fetch_url(url, fmt=fmt, json_path=json_path)
+    except (RuntimeError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+
+    dsid = _dataset_id(url, fmt, json_path)
+    date_cols = _guess_date_columns(df)
+    date_range = {}
+    for c in date_cols:
+        parsed = pd.to_datetime(df[c], errors="coerce").dropna()
+        if len(parsed):
+            date_range[c] = [parsed.min().date().isoformat(), parsed.max().date().isoformat()]
+
+    meta = {**meta, "dataset_id": dsid, "n_rows": int(len(df)),
+            "columns": list(map(str, df.columns)), "date_columns": date_cols}
+    _store_dataset(dsid, df, meta)
+
+    return {
+        "ok": True,
+        "dataset_id": dsid,
+        "source_url": url,
+        "format": meta["format"],
+        "n_rows": int(len(df)),
+        "columns": [{"name": str(c), "dtype": str(df[c].dtype)} for c in df.columns],
+        "date_columns": date_cols,
+        "date_range": date_range,
+        "preview": _preview(df, max_preview_rows),
+        "next": (
+            "Pick the outcome column, one+ control columns, and the intervention date, "
+            "then call causal_diagnose with dataset_id=" + dsid + ". If the date column "
+            "isn't named 'date', pass it as date_col."
+        ),
+    }
+
+
+@mcp.tool
 def causal_diagnose(
     outcome_col: str,
     control_cols: list[str],
@@ -316,6 +469,8 @@ def causal_diagnose(
     example_name: str | None = None,
     fred_series_ids: list[str] | None = None,
     stock_tickers: list[str] | None = None,
+    dataset_id: str | None = None,
+    date_col: str = "date",
     freq: str | None = None,
     start: str | None = None,
     end: str | None = None,
@@ -328,17 +483,20 @@ def causal_diagnose(
     two (offer the full log on request), but always surface any contamination or
     heavy-interpolation flag prominently.
 
-    Provide data via exactly one of: example_name, csv_text, fred_series_ids, or
-    stock_tickers (daily stock/index closes via Yahoo — e.g. ["NVDA","^GSPC"]; the
-    outcome and controls are then referenced by uppercased ticker). Frequency (monthly/weekly/
+    Provide data via exactly one of: dataset_id (from a prior fetch_data call),
+    example_name, csv_text, fred_series_ids, or stock_tickers (daily stock/index
+    closes via Yahoo — e.g. ["NVDA","^GSPC"]; the outcome and controls are then
+    referenced by uppercased ticker). For a fetched dataset whose date column isn't
+    literally 'date', pass its name as `date_col`. Frequency (monthly/weekly/
     business-daily/daily) is inferred; override with `freq` (D/B/W/MS/QS/YS). Use
     `start`/`end` (ISO dates) to restrict the window — useful for stocks/FX with long
     histories so you analyze a sane span around the event.
     """
     try:
-        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers, start, end)
+        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers,
+                           start, end, dataset_id)
         prepared, resolved_date, log = transforms.prepare(
-            df, "date", outcome_col, control_cols, intervention_date,
+            df, date_col, outcome_col, control_cols, intervention_date,
             freq=freq, start=start, end=end,
         )
     except (PreparationError, ValueError, RuntimeError) as e:
@@ -393,12 +551,14 @@ def causal_estimate(
     example_name: str | None = None,
     fred_series_ids: list[str] | None = None,
     stock_tickers: list[str] | None = None,
+    dataset_id: str | None = None,
+    date_col: str = "date",
     drop_controls: list[str] | None = None,
     confirm_independent: list[str] | None = None,
     freq: str | None = None,
     start: str | None = None,
     end: str | None = None,
-    make_chart: bool = True,
+    make_chart: bool = False,
 ):
     """Estimate the causal effect — but REFUSE (return a BLOCKED result) if a control
     is contaminated and not resolved.
@@ -408,16 +568,22 @@ def causal_estimate(
     (`drop_controls=["x1"]`) OR vouch, from domain knowledge, that it is genuinely
     independent of the intervention (`confirm_independent=["x1"]`).
 
-    Returns the effect, credible interval, significance, an honest summary, and (if
-    make_chart) the 3-panel CausalImpact chart as an image. Provide data via exactly
-    one of example_name / csv_text / fred_series_ids.
+    Returns the effect, credible interval, significance, an honest summary, and a
+    `report` whose `report.artifact_html` is a COMPLETE self-contained HTML page —
+    publish it verbatim as an HTML artifact (see ARTIFACT in the server instructions).
+    `make_chart=True` additionally returns a legacy matplotlib PNG, but that image
+    gets stranded in the tool call and is off by default — the artifact is the output.
+    Provide data via exactly one of dataset_id (from fetch_data) / example_name /
+    csv_text / fred_series_ids / stock_tickers; pass `date_col` if a fetched dataset's
+    date column isn't 'date'.
     """
     drop_controls = drop_controls or []
     confirm_independent = confirm_independent or []
     try:
-        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers, start, end)
+        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers,
+                           start, end, dataset_id)
         prepared, resolved_date, log = transforms.prepare(
-            df, "date", outcome_col, control_cols, intervention_date,
+            df, date_col, outcome_col, control_cols, intervention_date,
             freq=freq, start=start, end=end,
         )
     except (PreparationError, ValueError, RuntimeError) as e:
@@ -486,7 +652,7 @@ def causal_estimate(
     }
     # Everything the model needs to render a notebook-style artifact.
     payload["report"] = _build_report(
-        result, outcome_col, effective, resolved_date, warnings, summary
+        result, outcome_col, effective, resolved_date, warnings, summary, diag=diag
     )
 
     if make_chart:
