@@ -18,6 +18,7 @@ Run (http, for a remote connector): FASTMCP_HTTP=1 python connector/server.py
 from __future__ import annotations
 
 import io
+import math
 import os
 import sys
 
@@ -72,9 +73,21 @@ RESULTS: lead with the one-line verdict, the effect size WITH its interval, and 
 most important caveat — then stop and offer "want the full assumptions?" Never give a bare \
 effect (always show the interval). Never soften a refusal into a caveated number.
 
+ARTIFACT (how results are presented): after a successful causal_estimate, present the result as \
+a SINGLE self-contained HTML artifact — a notebook-style report built from the tool's `report` \
+field — with, in order: the title; a 2-3 sentence narrative (report.narrative); the results table \
+(report.results_table); an inline chart drawn from report.chart_data (observed = solid line, \
+predicted/counterfactual = dashed line with a shaded band between lower/upper, a vertical marker \
+at chart_data.intervention_date, plus a small cumulative-effect panel from chart_data.cumulative); \
+the code cells (report.code_cells) as toggleable collapsible <details> blocks; then the caveats. \
+Draw the chart with inline SVG/JS from the data — NO external libraries or network. In chat, give \
+only the ~2-line headline (verdict + effect with its interval) and point to the artifact; put the \
+detail in the artifact, not the message. This is how the chart and tables reach the user — a tool \
+image alone gets stranded in the tool call.
+
 REFUSALS are enforced by causal_estimate (it returns `blocked` on a contaminated control). \
-State a refusal briefly and plainly: which control, why it biases the result, and the fix \
-(drop it, or confirm it's independent). A refusal is a feature.
+There is no artifact for a refusal — just state it briefly and plainly: which control, why it \
+biases the result, and the fix (drop it, or confirm it's independent). A refusal is a feature.
 
 Reference material — read only when the user wants depth, don't recite: causal://primer \
 (newcomer intro), causal://assumptions, causal://interpretation.
@@ -160,6 +173,104 @@ def _control_diagnostics(df, outcome_col, control_cols, intervention_date):
             "weak": bool(pd.isna(corr) or abs(corr) < WEAK_CORR),
         }
     return out
+
+
+# ---------------------------------------------------------------------------
+# Report builder — compact, artifact-ready data the model can render as a notebook
+# ---------------------------------------------------------------------------
+def _ds_indices(n: int, k: int = 140) -> list[int]:
+    """Evenly-spaced indices (first & last kept) so the chart data stays small
+    enough for the model to embed verbatim in an artifact."""
+    if n <= k:
+        return list(range(n))
+    out, seen = [], set()
+    for i in range(k):
+        j = round(i * (n - 1) / (k - 1))
+        if j not in seen:
+            seen.add(j)
+            out.append(j)
+    return out
+
+
+def _clean(v):
+    return None if (isinstance(v, float) and math.isnan(v)) else v
+
+
+def _build_report(result, outcome_col, controls, intervention_date, warnings, summary):
+    """Assemble everything the model needs to render a notebook-style artifact:
+    narrative, results table, toggleable code cells, caveats, and a DOWNSAMPLED
+    series for a client-rendered chart (no base64 image to transcribe)."""
+    n = len(result["dates"])
+    idx = _ds_indices(n)
+    take = lambda arr: [_clean(arr[i]) for i in idx]
+    inter = result["dates"][result["intervention_index"]]
+    chart = {
+        "dates": [result["dates"][i] for i in idx],
+        "observed": take(result["observed"]),
+        "predicted": take(result["predicted"]),
+        "lower": take(result["predicted_lower"]),
+        "upper": take(result["predicted_upper"]),
+        "intervention_date": inter,
+    }
+    post_dates = result["dates"][result["intervention_index"]:]
+    cum = result["cumulative_effect"]
+    pidx = _ds_indices(len(cum))
+    chart["cumulative"] = {
+        "dates": [post_dates[i] for i in pidx],
+        "values": [round(cum[i], 3) for i in pidx],
+    }
+
+    avg, lo, hi = (result["average_effect"], result["average_effect_lower"],
+                   result["average_effect_upper"])
+    cov = result["coverage_pct"]
+    rows = [
+        {"metric": "Average effect per period", "value": round(avg, 3),
+         "interval": [round(lo, 3), round(hi, 3)]},
+        {"metric": "Relative effect", "value": f"{result['relative_effect'] * 100:+.1f}%"},
+        {"metric": "Cumulative effect", "value": round(result["cumulative_effect_final"], 1),
+         "interval": [round(result["cumulative_effect_final_lower"], 1),
+                      round(result["cumulative_effect_final_upper"], 1)]},
+        {"metric": f"{cov}% interval excludes zero",
+         "value": "yes — effect detected" if result["significant"]
+         else "no — no detectable effect"},
+    ]
+
+    cl = ", ".join(repr(c) for c in controls)
+    cells = [
+        {"title": "1 · Load the data",
+         "code": f"df = load_series(...)   # outcome {outcome_col!r}, controls [{cl}]"},
+        {"title": "2 · Prepare — infer native frequency, trim to the common window",
+         "code": f"df, date, log = prepare(df, 'date', {outcome_col!r}, [{cl}], {intervention_date!r})"},
+        {"title": "3 · Check controls for contamination (drift-robust)",
+         "code": "ok, findings = precheck_controls(df, outcome, controls, date)\n"
+                 "# flags a discontinuity AT the intervention, not slow drift"},
+        {"title": "4 · Fit a CausalImpact-style BSTS (statsmodels)",
+         "code": "res = estimate_impact(dates, y, controls, intervention_index)\n"
+                 "# UnobservedComponents(level='local level', exog=controls) on the pre-period,\n"
+                 "# then forecast the counterfactual across the post-period"},
+        {"title": "5 · Effect",
+         "code": f"# average {avg:+.3f} per period, {cov}% interval [{lo:+.3f}, {hi:+.3f}]\n"
+                 f"# detected = {result['significant']}"},
+    ]
+
+    caveats = list(warnings) + [
+        "Rests on the controls being unaffected by the intervention — confirm none is causally "
+        "downstream of it.",
+        "Assumes no other major event coincided with the intervention date.",
+        "The interval reflects statistical noise, not assumption risk; if the assumptions are "
+        "shaky, true uncertainty is wider than shown.",
+    ]
+
+    return {
+        "title": f"Causal impact on {outcome_col!r} at {inter}",
+        "verdict": ("Detectable effect." if result["significant"]
+                    else "No detectable effect (interval includes zero)."),
+        "narrative": summary,
+        "results_table": rows,
+        "code_cells": cells,
+        "chart_data": chart,
+        "caveats": caveats,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +468,10 @@ def causal_estimate(
                             "Confirm no control is causally downstream of the treatment, and "
                             "that no other major event coincided with the intervention date.",
     }
+    # Everything the model needs to render a notebook-style artifact.
+    payload["report"] = _build_report(
+        result, outcome_col, effective, resolved_date, warnings, summary
+    )
 
     if make_chart:
         out_dir = os.path.join(_REPO, "outputs")
