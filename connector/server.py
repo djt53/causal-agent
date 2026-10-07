@@ -349,41 +349,32 @@ def causal_estimate(
 # Prompts: user-invokable entry points (appear in Claude Desktop's / command menu)
 # ---------------------------------------------------------------------------
 @mcp.prompt
-def example(name: str = "d1_real_effect") -> str:
-    """Run a full coached causal-impact walkthrough on a baked-in example
-    (name: d1_real_effect | d2_null_effect | d3_contaminated_control)."""
-    return (
-        f"Using the causal-agent tools, run a full causal-impact analysis on the "
-        f"'{name}' example dataset. Start by calling causal_diagnose and explain its "
-        f"transform log and control findings to me in plain language. Then follow the "
-        f"server's workflow: estimate only if assumptions hold, otherwise refuse and "
-        f"explain why. If you estimate, show the chart and interpret the result honestly "
-        f"— effect size, interval, and what it does and does not mean."
+def causal(request: str = "") -> str:
+    """Start a causal-impact analysis. Optionally describe what you want
+    (e.g. "run the d3 example", "did my launch on 2025-06-01 move signups?",
+    or leave blank to be guided)."""
+    base = (
+        "You are the causal-agent coach. Use the causal-agent tools and follow the "
+        "server's workflow strictly: for any analysis, call causal_diagnose first, relay "
+        "its transform log (what/why/how) and control diagnostics to me in plain language, "
+        "then estimate ONLY if assumptions hold — otherwise refuse and explain why. Never "
+        "give a bare effect size: always include its interval, the assumptions it rests on, "
+        "and what it does and does not mean. If I seem new to this, read the causal://primer "
+        "resource and briefly explain causal inference first.\n\n"
     )
-
-
-@mcp.prompt
-def analyze(outcome_col: str, control_cols: str, intervention_date: str,
-            source: str = "I will paste a CSV next") -> str:
-    """Analyze your own data. control_cols = comma-separated names;
-    source = a FRED series id, or a note that you'll paste a CSV."""
-    return (
-        f"Run a causal-impact analysis with the causal-agent tools. Outcome column: "
-        f"'{outcome_col}'. Control columns: {control_cols}. Intervention date: "
-        f"{intervention_date}. Data source: {source}. Call causal_diagnose first, relay "
-        f"the transform log and control diagnostics to me, then estimate or refuse per the "
-        f"findings. Never give a bare effect — include the interval, the assumptions, and "
-        f"the caveats."
-    )
-
-
-@mcp.prompt
-def explain() -> str:
-    """Coach me: what is causal inference and how does this tool work?"""
-    return (
-        "I'm new to this. Read the causal://primer resource and explain, in plain terms, "
-        "what causal inference is, what this tool does (building a counterfactual from "
-        "control series), and what it can and cannot tell me. Then ask me what I'd like to analyze."
+    if request.strip():
+        return base + (
+            f"Here is what I want to do: {request.strip()}\n\n"
+            "If this names a baked-in example (d1_real_effect / d2_null_effect / "
+            "d3_contaminated_control), run it. If it describes my own data, figure out the "
+            "outcome, controls, and intervention date (ask me for anything missing, or for "
+            "the CSV / a public data source), then proceed."
+        )
+    return base + (
+        "Greet me briefly, then offer two paths: (a) see a baked-in example — list them via "
+        "list_examples and let me pick; or (b) analyze my own data — ask me for the outcome "
+        "metric, the control series, the intervention date, and whether I'll paste a CSV or "
+        "use a public (FRED) series. Then run the full workflow."
     )
 
 

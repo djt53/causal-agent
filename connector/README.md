@@ -34,16 +34,16 @@ then start a new chat. You should see `causal-agent` under the tools/connectors 
 
 ### Direct invocation (slash / command menu)
 
-The server exposes three **prompts**, which appear in Claude Desktop's command menu
-(the `/` or `+` picker, usually shown as the connector name `causal-agent`):
+One **prompt** named `causal` is the single launcher. It appears in Claude Desktop's command
+menu (the `/` or `+` picker, under the `causal-agent` connector) — kick everything off with it:
 
-- **`/example`** `(name)` — full coached walkthrough of a baked-in example
-  (`d1_real_effect` | `d2_null_effect` | `d3_contaminated_control`).
-- **`/analyze`** `(outcome_col, control_cols, intervention_date, source)` — analyze your own data.
-- **`/explain`** `()` — coach me on what causal inference is and how the tool works.
+- **`/causal`** `(request?)` — start a causal-impact analysis. Leave it blank to be guided
+  (it offers examples or asks for your data), or pass a free-text request:
+  - `/causal run the d3 example`
+  - `/causal did my launch on 2025-06-01 move signups? controls are region B and C`
 
 (Tools — `list_examples`, `causal_diagnose`, `causal_estimate` — are called by Claude, not
-invoked directly; the prompts above are the user-facing entry points.)
+invoked directly; `/causal` is the one user-facing entry point.)
 
 ### Demo prompts to try (plain chat, no command needed)
 
