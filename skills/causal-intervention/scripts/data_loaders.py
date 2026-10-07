@@ -53,6 +53,37 @@ def load_owid(dataset_url: str) -> pd.DataFrame:
     return pd.read_csv(io.StringIO(raw))
 
 
+def load_yahoo(ticker: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
+    """Daily adjusted close prices from Yahoo Finance (via yfinance; free, no key).
+    Returns ['date', <TICKER>].
+
+    Symbols: US stocks are the bare ticker (e.g. 'NVDA', 'KO'); indices use a '^'
+    prefix (e.g. '^GSPC' = S&P 500, '^IXIC' = Nasdaq Composite). Pass start/end
+    (ISO dates) to bound the pull to a window around your event — recommended, since
+    a stock event only needs a year or two of history, not the full series.
+
+    (yfinance handles Yahoo's cookie/crumb/retry; the simpler keyless CSV endpoints
+    like Stooq are now behind bot challenges, so this is the reliable free path.)
+    """
+    import yfinance as yf  # lazy: only the connector backend has this / has network
+
+    kw = dict(interval="1d", progress=False, auto_adjust=True)
+    df = (yf.download(ticker, start=start, end=end, **kw) if (start or end)
+          else yf.download(ticker, period="2y", **kw))
+    if df is None or len(df) == 0:
+        raise RuntimeError(
+            f"no data returned for '{ticker}'. Check the symbol (US stock e.g. 'NVDA'; "
+            f"index e.g. '^GSPC'), or paste the CSV instead."
+        )
+    close = df["Close"]
+    if hasattr(close, "columns"):  # yfinance MultiIndex -> single-column frame
+        close = close.iloc[:, 0]
+    out = close.reset_index()
+    out.columns = ["date", ticker.strip().upper()]
+    out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
+    return out
+
+
 CURATED_SOURCES = {
     "fred": {
         "loader": "load_fred",
@@ -63,6 +94,12 @@ CURATED_SOURCES = {
         "loader": "load_owid",
         "desc": "Our World in Data grapher datasets (health, energy, economy)",
         "example": "load_owid('https://ourworldindata.org/grapher/<slug>.csv')",
+    },
+    "yahoo": {
+        "loader": "load_yahoo",
+        "desc": "Daily stock & index close prices via Yahoo/yfinance (free, no key) — "
+                "e.g. NVDA, AAPL, ^GSPC",
+        "example": "load_yahoo('NVDA', start='2024-06-01', end='2025-04-01')",
     },
 }
 

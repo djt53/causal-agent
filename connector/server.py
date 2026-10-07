@@ -57,8 +57,10 @@ the reference docs. Expand only if asked, or if the user is clearly new and want
 depth ("want the 30-second version of how it works?"), don't force it.
 
 DATA (mention only when relevant): a metric over time, an intervention date, and one+ control \
-series not affected by the intervention. No data? Offer an example (list_examples) or a public \
-FRED series.
+series not affected by the intervention. No data? Offer an example (list_examples), a public \
+FRED series (fred_series_ids), or daily stock/index prices (stock_tickers via Yahoo, e.g. ["NVDA","^GSPC"] \
+— reference them by uppercased ticker). For stocks/FX, set start/end to a sane window around the \
+event so you're not fitting on decades of history.
 
 RUNNING: once the user picks a test, just run it — causal_diagnose then causal_estimate — \
 without asking permission for each step. Pause only at a genuine judgment call (e.g. a \
@@ -134,7 +136,15 @@ _EXAMPLE_MAP = {
 }
 
 
-def _resolve_data(csv_text, example_name, fred_series_ids) -> pd.DataFrame:
+def _merge_on_date(frames: list) -> pd.DataFrame:
+    df = frames[0]
+    for f in frames[1:]:
+        df = df.merge(f, on="date", how="outer")
+    return df.sort_values("date")
+
+
+def _resolve_data(csv_text, example_name, fred_series_ids,
+                  stock_tickers=None, start=None, end=None) -> pd.DataFrame:
     if example_name:
         key = example_name.strip().lower().replace(".csv", "")
         fname = _EXAMPLE_MAP.get(key)
@@ -146,14 +156,16 @@ def _resolve_data(csv_text, example_name, fred_series_ids) -> pd.DataFrame:
         return pd.read_csv(os.path.join(_EXAMPLES, fname))
     if csv_text:
         return pd.read_csv(io.StringIO(csv_text))
+    # server has network — pull and merge public series on date
+    if stock_tickers:
+        return _merge_on_date(
+            [data_loaders.load_yahoo(t.strip(), start, end) for t in stock_tickers]
+        )
     if fred_series_ids:
-        # server has network — pull and merge public series on date
-        frames = [data_loaders.load_fred(s.strip()) for s in fred_series_ids]
-        df = frames[0]
-        for f in frames[1:]:
-            df = df.merge(f, on="date", how="outer")
-        return df.sort_values("date")
-    raise ValueError("provide one of: example_name, csv_text, or fred_series_ids")
+        return _merge_on_date([data_loaders.load_fred(s.strip()) for s in fred_series_ids])
+    raise ValueError(
+        "provide one of: example_name, csv_text, fred_series_ids, or stock_tickers"
+    )
 
 
 def _control_diagnostics(df, outcome_col, control_cols, intervention_date):
@@ -303,6 +315,7 @@ def causal_diagnose(
     csv_text: str | None = None,
     example_name: str | None = None,
     fred_series_ids: list[str] | None = None,
+    stock_tickers: list[str] | None = None,
     freq: str | None = None,
     start: str | None = None,
     end: str | None = None,
@@ -315,18 +328,20 @@ def causal_diagnose(
     two (offer the full log on request), but always surface any contamination or
     heavy-interpolation flag prominently.
 
-    Provide data via exactly one of: example_name, csv_text, or fred_series_ids.
-    The data's frequency (monthly/weekly/business-daily/daily) is inferred
-    automatically; override with `freq` (D/B/W/MS/QS/YS). Restrict the window with
-    `start`/`end` (ISO dates) — useful when series have very different start dates.
+    Provide data via exactly one of: example_name, csv_text, fred_series_ids, or
+    stock_tickers (daily stock/index closes via Yahoo — e.g. ["NVDA","^GSPC"]; the
+    outcome and controls are then referenced by uppercased ticker). Frequency (monthly/weekly/
+    business-daily/daily) is inferred; override with `freq` (D/B/W/MS/QS/YS). Use
+    `start`/`end` (ISO dates) to restrict the window — useful for stocks/FX with long
+    histories so you analyze a sane span around the event.
     """
     try:
-        df = _resolve_data(csv_text, example_name, fred_series_ids)
+        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers, start, end)
         prepared, resolved_date, log = transforms.prepare(
             df, "date", outcome_col, control_cols, intervention_date,
             freq=freq, start=start, end=end,
         )
-    except (PreparationError, ValueError) as e:
+    except (PreparationError, ValueError, RuntimeError) as e:
         return {"ok_to_fit": False, "blocked": True, "reason": str(e),
                 "recommendation": "Cannot prepare the data for analysis — see reason."}
 
@@ -377,6 +392,7 @@ def causal_estimate(
     csv_text: str | None = None,
     example_name: str | None = None,
     fred_series_ids: list[str] | None = None,
+    stock_tickers: list[str] | None = None,
     drop_controls: list[str] | None = None,
     confirm_independent: list[str] | None = None,
     freq: str | None = None,
@@ -399,12 +415,12 @@ def causal_estimate(
     drop_controls = drop_controls or []
     confirm_independent = confirm_independent or []
     try:
-        df = _resolve_data(csv_text, example_name, fred_series_ids)
+        df = _resolve_data(csv_text, example_name, fred_series_ids, stock_tickers, start, end)
         prepared, resolved_date, log = transforms.prepare(
             df, "date", outcome_col, control_cols, intervention_date,
             freq=freq, start=start, end=end,
         )
-    except (PreparationError, ValueError) as e:
+    except (PreparationError, ValueError, RuntimeError) as e:
         return {"blocked": True, "reason": str(e)}
 
     effective = [c for c in control_cols if c not in drop_controls]
