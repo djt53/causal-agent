@@ -1,7 +1,0 @@
-# causal-agent connector (MCP server) — Python 3.11 venv
-fastmcp>=4.0
-numpy
-pandas
-statsmodels
-matplotlib
-yfinance        # free stock/index data (Yahoo); used by data_loaders.load_yahoo
