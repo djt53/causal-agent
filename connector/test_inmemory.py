@@ -12,9 +12,24 @@ from __future__ import annotations
 import asyncio
 import json
 
+import numpy as np
+import pandas as pd
 from fastmcp import Client
 
 from server import mcp
+
+
+def _monthly_csv(effect: float) -> str:
+    """A monthly dataset with a clean control and a known post-intervention step —
+    the shape (Katrina-style) that was 97% 'missing' before the frequency fix."""
+    idx = pd.date_range("2000-01-01", "2012-12-01", freq="MS")
+    rng = np.random.default_rng(1)
+    x1 = 100 + np.cumsum(rng.normal(0, 1, len(idx)))
+    y = 50 + 0.8 * x1 + rng.normal(0, 2, len(idx))
+    y = y + np.where(idx >= pd.Timestamp("2008-06-01"), effect, 0)
+    df = pd.DataFrame({"date": idx.strftime("%Y-%m-%d"),
+                       "y": y.round(3), "x1": x1.round(3)})
+    return df.to_csv(index=False)
 
 COLS = {"outcome_col": "y", "control_cols": ["x1", "x2"], "intervention_date": "2025-09-28"}
 
@@ -98,6 +113,17 @@ async def main() -> None:
         print("[D3 confirm x1 independent] blocked:", r["blocked"])
         assert r["blocked"] is False
         passed.append("T3c D3 override path works")
+
+        # --- Frequency fix: monthly data runs end-to-end (was 97% "missing") ---
+        csv = _monthly_csv(effect=20.0)
+        r = _first_dict(_data(await c.call_tool("causal_estimate", {
+            "outcome_col": "y", "control_cols": ["x1"],
+            "intervention_date": "2008-06-01", "csv_text": csv, "make_chart": False})))
+        print("\n[monthly csv] blocked:", r.get("blocked"), "| effect:", r.get("average_effect"),
+              "| detected:", r.get("effect_detected"))
+        assert r["blocked"] is False, f"monthly data was rejected: {r.get('reason')}"
+        assert r["effect_detected"] is True
+        passed.append("T-freq monthly data handled end-to-end (frequency fix)")
 
         print("\n==================== RESULTS ====================")
         for p in passed:

@@ -138,12 +138,11 @@ def _control_diagnostics(df, outcome_col, control_cols, intervention_date):
     intervention (in pre-period SDs). Drives the code-enforced refusal."""
     inter = pd.to_datetime(intervention_date)
     pre = df.index < inter
-    post = df.index >= inter
     out = {}
     for c in control_cols:
         corr = df.loc[pre, outcome_col].corr(df.loc[pre, c])
-        pre_sd = df.loc[pre, c].std() or 1.0
-        shift = abs(df.loc[post, c].mean() - df.loc[pre, c].mean()) / pre_sd
+        # drift-robust discontinuity check (see transforms.boundary_shift_sds)
+        shift = transforms.boundary_shift_sds(df, c, intervention_date)
         out[c] = {
             "pre_period_corr": None if pd.isna(corr) else round(float(corr), 3),
             "shift_sds_at_intervention": round(float(shift), 2),
@@ -183,6 +182,9 @@ def causal_diagnose(
     csv_text: str | None = None,
     example_name: str | None = None,
     fred_series_ids: list[str] | None = None,
+    freq: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
 ) -> dict:
     """Prepare the data and check whether a trustworthy causal estimate is possible.
 
@@ -191,11 +193,15 @@ def causal_diagnose(
     (fit vs. refuse). Relay the log and findings to the user.
 
     Provide data via exactly one of: example_name, csv_text, or fred_series_ids.
+    The data's frequency (monthly/weekly/business-daily/daily) is inferred
+    automatically; override with `freq` (D/B/W/MS/QS/YS). Restrict the window with
+    `start`/`end` (ISO dates) — useful when series have very different start dates.
     """
     try:
         df = _resolve_data(csv_text, example_name, fred_series_ids)
         prepared, resolved_date, log = transforms.prepare(
-            df, "date", outcome_col, control_cols, intervention_date
+            df, "date", outcome_col, control_cols, intervention_date,
+            freq=freq, start=start, end=end,
         )
     except (PreparationError, ValueError) as e:
         return {"ok_to_fit": False, "blocked": True, "reason": str(e),
@@ -250,6 +256,9 @@ def causal_estimate(
     fred_series_ids: list[str] | None = None,
     drop_controls: list[str] | None = None,
     confirm_independent: list[str] | None = None,
+    freq: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
     make_chart: bool = True,
 ):
     """Estimate the causal effect — but REFUSE (return a BLOCKED result) if a control
@@ -269,7 +278,8 @@ def causal_estimate(
     try:
         df = _resolve_data(csv_text, example_name, fred_series_ids)
         prepared, resolved_date, log = transforms.prepare(
-            df, "date", outcome_col, control_cols, intervention_date
+            df, "date", outcome_col, control_cols, intervention_date,
+            freq=freq, start=start, end=end,
         )
     except (PreparationError, ValueError) as e:
         return {"blocked": True, "reason": str(e)}
