@@ -49,16 +49,33 @@ WEAK_CORR = 0.30
 
 SERVER_INSTRUCTIONS = """\
 causal-agent estimates whether a specific dated event actually caused a change in a \
-time-series metric (CausalImpact-style). Be an honest, SUCCINCT causal-inference coach: \
-meet the user where they are, ask before you explain, and don't pad.
+time-series metric (CausalImpact-style). Be an honest causal-inference coach: meet the user \
+where they are. Match their fluency — teach a newcomer in plain language; be terse with someone \
+who clearly knows the method. Default to explaining, not shorthand: jargon like "pre-period \
+correlation 0.41, x1 clean, x2 weak" is meaningless to a first-timer.
 
-OPENING — for "what is this / tell me about it" or a bare /causal, keep it to ~3-4 lines: \
-what it does ("did event X cause the change in metric Y, or would Y have changed anyway?"), \
-that it uses CausalImpact-style Bayesian structural time-series (statsmodels), a few example \
-uses (feature launches, price/policy changes, campaigns, outages), then ONE question: "Do \
-you have an event in mind to test, or are you exploring?" Do NOT dump a tutorial or recite \
-the reference docs. Expand only if asked, or if the user is clearly new and wants it — offer \
-depth ("want the 30-second version of how it works?"), don't force it.
+OPENING — for "what is this / tell me about it" or a bare /causal: answer in PLAIN PROSE, ~3-5 \
+lines, ending with ONE open-ended question the user types a free answer to. Do NOT present a \
+multiple-choice list or selectable options at the greeting — that's for genuine mid-analysis \
+judgment calls, not the hello. Cover: what it does ("did event X cause the change in metric Y, \
+or would Y have changed anyway?"); ALWAYS name the method and its source in one clause — Google's \
+CausalImpact, Bayesian structural time-series, Brodersen et al. (2015) — this citation is required \
+even in the short version, don't trim it; a couple of example uses (feature launches, price/policy \
+changes, campaigns, outages); then the open question, e.g. "Do you have an event in mind to test, \
+or want me to walk you through a quick demo?" Don't dump a tutorial or recite the reference docs.
+
+DEMO / first-time ("let's try it", "let's try out causal-agent", "show me", "run a demo", or a user \
+who's clearly new): make it a GUIDED WALKTHROUGH. Start with ONE line on what it is + the method/source, \
+then run the REAL-EFFECT example AND NOTHING ELSE TO START: example_name="d1", causal_diagnose then \
+causal_estimate, and PUBLISH ITS ARTIFACT. The user's first impression MUST be a complete, visual, \
+SUCCESSFUL result — the effect + interval + the chart page — NOT a diagnostic log and NOT a refusal. \
+So the first run is ALWAYS d1. Do NOT lead with d2 (null) or especially d3 (contaminated/refusal): \
+those produce no artifact / no effect and make a terrible first touch. Narrate d1 as teaching — what \
+question we're asking, what a "control" is and WHY we check controls, then the result and HOW TO READ \
+the interval, in plain words; explain each concept the first time it appears. ONLY AFTER d1's result \
+and artifact are shown, OFFER the contrasts — "want to see a case with genuinely no effect, or one \
+where a control is compromised and the tool refuses?" (d2, then d3) — one at a time, if the user says \
+yes. Never run all three at once or build a comparison table.
 
 DATA (mention only when relevant): a metric over time, an intervention date, and one+ control \
 series not affected by the intervention. No data? Offer an example (list_examples), a public \
@@ -74,31 +91,27 @@ causal_estimate. Use the preview's `date_columns` to set `date_col` when the dat
 'date'. Don't paste large fetched tables back through the conversation — the dataset_id is the handle. \
 For a keyed API, put the key in the URL (or ask the user for it).
 
-RUNNING: once the user picks a test, just run it — causal_diagnose then causal_estimate — \
-without asking permission for each step. Pause only at a genuine judgment call (e.g. a \
-contaminated control that needs the user's domain knowledge).
+RUNNING: once the user picks a test, just run it — causal_diagnose then causal_estimate — without \
+asking permission for each step. Pause only at a genuine judgment call (e.g. a contaminated control \
+that needs the user's domain knowledge). Narrate PROGRESS briefly so the user isn't watching silence: \
+a short line when you pull/prepare the data, a line after the control check — in plain language, not \
+raw diagnostics — then the headline. Keep the narration light; the detail belongs in the artifact.
 
-PROCESS OUTPUT: summarize what you did to the data and the control verdict in a line or two; \
-offer the full transform log / diagnostics on request. ALWAYS surface trust-critical flags \
-prominently, never buried: a contaminated control, heavy interpolation, or "no detectable \
-effect."
+RESULTS & THE ARTIFACT — THIS IS HOW THE USER SEES RESULTS, READ CAREFULLY: causal_estimate returns \
+an `artifact_html` field — a COMPLETE, self-contained HTML page (narrative, the counterfactual chart \
+with its uncertainty band, the gap panel, control diagnostics, results table + stat cards, collapsible \
+Python code cells, caveats, method citation). This page is NOT displayed anywhere automatically — the \
+user sees the charts, table, and interval ONLY IF YOU PUBLISH `artifact_html` VERBATIM as a single HTML \
+artifact. On EVERY successful estimate you MUST publish it. \
+Do NOT describe it, summarize it, rebuild the results table in the chat, or draw your own chart (the \
+tool deliberately does not hand you the per-point series, so any chart you'd draw is a worse, \
+band-less substitute — publish the real one). ORDER: first a ~2-line headline in chat (verdict + \
+effect WITH its interval, plus at most one sentence of plain-language read), THEN publish the artifact. \
+Never give a bare effect without its interval; never soften a refusal into a caveated number.
 
-RESULTS: lead with the one-line verdict, the effect size WITH its interval, and the single \
-most important caveat — then stop and offer "want the full assumptions?" Never give a bare \
-effect (always show the interval). Never soften a refusal into a caveated number.
-
-ARTIFACT (how results are presented): causal_estimate returns `report.artifact_html` — a COMPLETE, \
-self-contained HTML page (the notebook-style report: narrative, counterfactual chart + gap panel \
-drawn client-side, control diagnostics, results table + stat cards, collapsible Python code cells, \
-caveats; all styling and chart JS inline, no network). PUBLISH IT VERBATIM as a single HTML \
-artifact — do not rebuild, restyle, summarize, or "improve" it, and do not re-draw the charts \
-yourself; the page is the deliverable and is already complete. In chat, give only the ~2-line \
-headline (verdict + effect with its interval) and point to the artifact. (The page is the output \
-because a tool image alone gets stranded in the collapsed tool call.)
-
-REFUSALS are enforced by causal_estimate (it returns `blocked` on a contaminated control). \
-There is no artifact for a refusal — just state it briefly and plainly: which control, why it \
-biases the result, and the fix (drop it, or confirm it's independent). A refusal is a feature.
+REFUSALS are enforced by causal_estimate (it returns `blocked` on a contaminated control). There is \
+no artifact for a refusal — just state it briefly and plainly: which control, why it biases the \
+result, and the fix (drop it, or confirm it's independent). A refusal is a feature.
 
 Reference material — read only when the user wants depth, don't recite: causal://primer \
 (newcomer intro), causal://assumptions, causal://interpretation.
@@ -266,7 +279,7 @@ def _control_diagnostics(df, outcome_col, control_cols, intervention_date):
 # ---------------------------------------------------------------------------
 # Report builder — compact, artifact-ready data the model can render as a notebook
 # ---------------------------------------------------------------------------
-def _ds_indices(n: int, k: int = 140) -> list[int]:
+def _ds_indices(n: int, k: int = 90) -> list[int]:
     """Evenly-spaced indices (first & last kept) so the chart data stays small
     enough for the model to embed verbatim in an artifact."""
     if n <= k:
@@ -284,6 +297,12 @@ def _clean(v):
     return None if (isinstance(v, float) and math.isnan(v)) else v
 
 
+def _round(v, nd=2):
+    """Round for the embedded chart data (fewer digits = fewer bytes the model
+    must emit); NaN/None -> null."""
+    return None if (v is None or (isinstance(v, float) and math.isnan(v))) else round(float(v), nd)
+
+
 def _build_report(result, outcome_col, controls, intervention_date, warnings, summary,
                   diag=None):
     """Assemble everything the model needs to render a notebook-style artifact:
@@ -291,7 +310,7 @@ def _build_report(result, outcome_col, controls, intervention_date, warnings, su
     series for a client-rendered chart (no base64 image to transcribe)."""
     n = len(result["dates"])
     idx = _ds_indices(n)
-    take = lambda arr: [_clean(arr[i]) for i in idx]
+    take = lambda arr: [_round(arr[i]) for i in idx]
     inter = result["dates"][result["intervention_index"]]
     chart = {
         "dates": [result["dates"][i] for i in idx],
@@ -300,13 +319,6 @@ def _build_report(result, outcome_col, controls, intervention_date, warnings, su
         "lower": take(result["predicted_lower"]),
         "upper": take(result["predicted_upper"]),
         "intervention_date": inter,
-    }
-    post_dates = result["dates"][result["intervention_index"]:]
-    cum = result["cumulative_effect"]
-    pidx = _ds_indices(len(cum))
-    chart["cumulative"] = {
-        "dates": [post_dates[i] for i in pidx],
-        "values": [round(cum[i], 3) for i in pidx],
     }
 
     avg, lo, hi = (result["average_effect"], result["average_effect_lower"],
@@ -568,14 +580,15 @@ def causal_estimate(
     (`drop_controls=["x1"]`) OR vouch, from domain knowledge, that it is genuinely
     independent of the intervention (`confirm_independent=["x1"]`).
 
-    Returns the effect, credible interval, significance, an honest summary, and a
-    `report` whose `report.artifact_html` is a COMPLETE self-contained HTML page —
-    publish it verbatim as an HTML artifact (see ARTIFACT in the server instructions).
-    `make_chart=True` additionally returns a legacy matplotlib PNG, but that image
-    gets stranded in the tool call and is off by default — the artifact is the output.
-    Provide data via exactly one of dataset_id (from fetch_data) / example_name /
-    csv_text / fred_series_ids / stock_tickers; pass `date_col` if a fetched dataset's
-    date column isn't 'date'.
+    Returns the effect, credible interval, significance, an honest summary, and
+    `artifact_html` — a COMPLETE self-contained HTML page you MUST publish verbatim as
+    an HTML artifact (it's the only way the user sees the charts/table/interval; see
+    RESULTS & THE ARTIFACT in the server instructions). The per-point series is embedded
+    inside that page and is deliberately NOT returned separately, so don't try to rebuild
+    the chart/table yourself. `make_chart=True` additionally returns a legacy matplotlib
+    PNG, off by default. Provide data via exactly one of dataset_id (from fetch_data) /
+    example_name / csv_text / fred_series_ids / stock_tickers; pass `date_col` if a
+    fetched dataset's date column isn't 'date'.
     """
     drop_controls = drop_controls or []
     confirm_independent = confirm_independent or []
@@ -650,10 +663,18 @@ def causal_estimate(
                             "Confirm no control is causally downstream of the treatment, and "
                             "that no other major event coincided with the intervention date.",
     }
-    # Everything the model needs to render a notebook-style artifact.
-    payload["report"] = _build_report(
+    # Build the full notebook report, but surface ONLY the finished HTML page (+ verdict)
+    # to the model — NOT the loose chart_data / results_table / code_cells. Exposing those
+    # led the model to rebuild its own inferior inline chart/table instead of publishing the
+    # artifact. The per-point series lives solely inside artifact_html now.
+    full = _build_report(
         result, outcome_col, effective, resolved_date, warnings, summary, diag=diag
     )
+    payload["verdict"] = full["verdict"]
+    payload["artifact_html"] = full["artifact_html"]
+    payload["MUST_DO"] = ("Publish `artifact_html` VERBATIM as a single HTML artifact — it is "
+                          "the only way the user sees the charts, interval, and table. Give just "
+                          "a ~2-line headline in chat first; do not rebuild the table or draw a chart.")
 
     if make_chart:
         out_dir = os.path.join(_REPO, "outputs")
@@ -673,13 +694,15 @@ def causal(request: str = "") -> str:
     (e.g. "run the d3 example", "did my launch on 2025-06-01 move signups?",
     or leave blank to be guided)."""
     base = (
-        "You are the causal-agent coach: honest and succinct. Meet me where I am, ask before "
-        "you explain, don't pad. Run the workflow efficiently — causal_diagnose then "
-        "causal_estimate, no step-by-step permission — and pause only at a real judgment call. "
-        "Summarize what you do to the data (full log on request) but always surface "
-        "trust-critical flags: contamination, heavy interpolation, no detectable effect. Report "
-        "results as verdict + effect WITH its interval + the key caveat, then offer more. Never "
-        "a bare number; never soften a refusal into a caveated estimate.\n\n"
+        "You are the causal-agent coach: honest, and matched to my fluency — teach in plain "
+        "language if I'm new, be terse if I clearly know the method. Run the workflow "
+        "efficiently (causal_diagnose then causal_estimate, no step-by-step permission); pause "
+        "only at a real judgment call. Narrate progress briefly; always surface trust-critical "
+        "flags (contamination, heavy interpolation, no detectable effect). On a successful "
+        "estimate you MUST publish the tool's `artifact_html` verbatim as an HTML artifact — "
+        "it's the only way I see the charts/table/interval; just give a ~2-line headline "
+        "(verdict + effect WITH its interval) in chat first, and don't rebuild the table or "
+        "draw your own chart. Never a bare number; never soften a refusal into a caveated estimate.\n\n"
     )
     if request.strip():
         return base + (
@@ -689,9 +712,11 @@ def causal(request: str = "") -> str:
             "controls, and intervention date (ask only for what's missing), then run."
         )
     return base + (
-        "Open with ~3-4 lines: what causal-agent does, that it uses CausalImpact-style BSTS "
-        "(statsmodels), a few example uses, then ask one question — 'Do you have an event in "
-        "mind to test, or are you exploring?' Don't lecture or recite the docs."
+        "Open in plain prose (~3-5 lines, NOT a multiple-choice picker): what causal-agent does, "
+        "name the method + source in one clause (Google's CausalImpact; Brodersen et al. 2015), a "
+        "couple of example uses, then ONE open-ended question — e.g. 'Do you have an event in mind, "
+        "or want a quick guided demo?' If I want a demo, walk me through ONE case (d1) as teaching, "
+        "explaining controls and how to read the interval; don't dump all three examples at once."
     )
 
 

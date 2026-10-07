@@ -185,6 +185,9 @@ td.muted{color:var(--muted)}
 .caveats li{margin:7px 0}
 .cav-h{font-family:var(--sans);font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;
   color:var(--faint);margin:0 0 4px}
+.method{font-family:var(--sans);font-size:12px;color:var(--faint);line-height:1.5;
+  margin:34px 0 0;padding-top:16px;border-top:1px solid var(--rule)}
+.method a{color:var(--muted)}
 </style></head>
 <body>
 <div class="bar"><button class="toggle" id="toggle">&lt;/&gt; Show code</button></div>
@@ -254,6 +257,17 @@ btn.addEventListener("click",()=>{
 </body></html>"""
 
 
+_METHOD_FOOTER = (
+    '<div class="method">Method: CausalImpact-style Bayesian structural time-series '
+    "(statsmodels UnobservedComponents) — the outcome is modeled on the controls over the "
+    "pre-period and forecast forward to form the counterfactual. Based on Brodersen, Gallusser, "
+    "Koehler, Remy &amp; Scott (2015), <em>Inferring causal impact using Bayesian structural "
+    'time-series models</em>, Annals of Applied Statistics 9(1):247–274. '
+    '<a href="https://research.google.com/pubs/pub41854.html">research.google.com/pubs/pub41854.html</a>'
+    "</div>"
+)
+
+
 def render_artifact_html(report: dict) -> str:
     """Build the full standalone HTML page from a report dict.
 
@@ -316,6 +330,7 @@ def render_artifact_html(report: dict) -> str:
         + _stat_cards(report.get("stats", {}))
         + _results_table(report.get("results_table", []))
         + caveats_html
+        + _METHOD_FOOTER
         + "</section>"
     )
 

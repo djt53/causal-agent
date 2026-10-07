@@ -163,8 +163,9 @@ async def main() -> None:
         # --- artifact_html: self-contained notebook page, data embedded, code cells ---
         r = _first_dict(_data(await c.call_tool("causal_estimate", {**COLS, "example_name": "d1"})))
         assert "Image" not in type(r).__name__  # make_chart defaults off -> plain dict, no PNG
-        rep = r["report"]
-        html = rep["artifact_html"]
+        # The return is slimmed: artifact_html is top-level; loose series/table are NOT returned.
+        assert "report" not in r and "chart_data" not in r and "results_table" not in r
+        html = r["artifact_html"]
         checks = {
             "doctype": html.lstrip().lower().startswith("<!doctype html"),
             "self_closed": html.rstrip().endswith("</html>"),
@@ -176,9 +177,12 @@ async def main() -> None:
             "chart_gap": 'id="chart-gap"' in html,
             "code_cells": html.count('<details class="code">') >= 4,
             "toggle": 'id="toggle"' in html,
-            "no_external": ("http://" not in html and "https://" not in html
-                            and "www." not in html),
-            "verdict_present": rep["verdict"] in html,
+            # No external RESOURCE loads (CSP would block them); a citation <a href> is fine.
+            "no_external_res": not any(m in html.lower() for m in [
+                'src="http', "src='http", 'url(http', 'url("http', "url('http",
+                "@import", "<link", "<script src"]),
+            "has_citation": "Brodersen" in html and "pub41854" in html,
+            "verdict_present": r["verdict"] in html,
         }
         print("\n[artifact_html] len:", len(html), "| code cells:",
               html.count('<details class="code">'))
