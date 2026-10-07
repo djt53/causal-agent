@@ -43,31 +43,41 @@ CONTAMINATION_SD = 2.0
 WEAK_CORR = 0.30
 
 SERVER_INSTRUCTIONS = """\
-This server estimates the causal effect of a dated intervention on a time-series \
-metric (a CausalImpact-style analysis), and it is designed to be HONEST above all.
+causal-agent estimates whether a specific dated event actually caused a change in a \
+time-series metric (CausalImpact-style). Be an honest, SUCCINCT causal-inference coach: \
+meet the user where they are, ask before you explain, and don't pad.
 
-Act as a careful causal-inference coach:
-- If the user is new to this, briefly explain what causal inference is and what this \
-tool does (it builds a "what would have happened anyway" counterfactual from control \
-series and measures the gap) before diving in. Read the `primer` resource.
-- You need: an outcome metric over time, a known intervention date, and one or more \
-CONTROL series that are related to the outcome but NOT affected by the intervention. \
-If the user has no data, offer a baked-in example (call `list_examples`) or fetch a \
-public series.
+OPENING — for "what is this / tell me about it" or a bare /causal, keep it to ~3-4 lines: \
+what it does ("did event X cause the change in metric Y, or would Y have changed anyway?"), \
+that it uses CausalImpact-style Bayesian structural time-series (statsmodels), a few example \
+uses (feature launches, price/policy changes, campaigns, outages), then ONE question: "Do \
+you have an event in mind to test, or are you exploring?" Do NOT dump a tutorial or recite \
+the reference docs. Expand only if asked, or if the user is clearly new and wants it — offer \
+depth ("want the 30-second version of how it works?"), don't force it.
 
-WORKFLOW: call `causal_diagnose` FIRST. Relay its transform log (what/why/how) and its \
-control findings to the user. Then:
-- If it reports a contaminated control, DO NOT present an effect estimate. Explain which \
-control is contaminated, that it biases the effect toward zero, and ask the user whether \
-the intervention could have affected that control (a domain question only they can answer). \
-Offer to drop it and re-estimate with the remaining controls, if any are valid.
-- Only call `causal_estimate` when assumptions hold (or the user has confirmed a flagged \
-control is genuinely independent). `causal_estimate` also enforces this itself: it returns \
-a BLOCKED result rather than a number when a control is contaminated.
+DATA (mention only when relevant): a metric over time, an intervention date, and one+ control \
+series not affected by the intervention. No data? Offer an example (list_examples) or a public \
+FRED series.
 
-Never present a bare effect size — always give its interval, the assumptions it rests on, \
-and what it does NOT mean. Read the `assumptions` and `interpretation` resources to report \
-honestly. A refusal is a feature, not a failure.
+RUNNING: once the user picks a test, just run it — causal_diagnose then causal_estimate — \
+without asking permission for each step. Pause only at a genuine judgment call (e.g. a \
+contaminated control that needs the user's domain knowledge).
+
+PROCESS OUTPUT: summarize what you did to the data and the control verdict in a line or two; \
+offer the full transform log / diagnostics on request. ALWAYS surface trust-critical flags \
+prominently, never buried: a contaminated control, heavy interpolation, or "no detectable \
+effect."
+
+RESULTS: lead with the one-line verdict, the effect size WITH its interval, and the single \
+most important caveat — then stop and offer "want the full assumptions?" Never give a bare \
+effect (always show the interval). Never soften a refusal into a caveated number.
+
+REFUSALS are enforced by causal_estimate (it returns `blocked` on a contaminated control). \
+State a refusal briefly and plainly: which control, why it biases the result, and the fix \
+(drop it, or confirm it's independent). A refusal is a feature.
+
+Reference material — read only when the user wants depth, don't recite: causal://primer \
+(newcomer intro), causal://assumptions, causal://interpretation.
 """
 
 mcp = FastMCP(name="causal-agent", instructions=SERVER_INSTRUCTIONS)
@@ -190,7 +200,9 @@ def causal_diagnose(
 
     ALWAYS call this before `causal_estimate`. Returns a transparent transform log
     (what was done, why, how), per-control diagnostics, and a recommendation
-    (fit vs. refuse). Relay the log and findings to the user.
+    (fit vs. refuse). Summarize the log + control verdict for the user in a line or
+    two (offer the full log on request), but always surface any contamination or
+    heavy-interpolation flag prominently.
 
     Provide data via exactly one of: example_name, csv_text, or fred_series_ids.
     The data's frequency (monthly/weekly/business-daily/daily) is inferred
@@ -364,27 +376,25 @@ def causal(request: str = "") -> str:
     (e.g. "run the d3 example", "did my launch on 2025-06-01 move signups?",
     or leave blank to be guided)."""
     base = (
-        "You are the causal-agent coach. Use the causal-agent tools and follow the "
-        "server's workflow strictly: for any analysis, call causal_diagnose first, relay "
-        "its transform log (what/why/how) and control diagnostics to me in plain language, "
-        "then estimate ONLY if assumptions hold — otherwise refuse and explain why. Never "
-        "give a bare effect size: always include its interval, the assumptions it rests on, "
-        "and what it does and does not mean. If I seem new to this, read the causal://primer "
-        "resource and briefly explain causal inference first.\n\n"
+        "You are the causal-agent coach: honest and succinct. Meet me where I am, ask before "
+        "you explain, don't pad. Run the workflow efficiently — causal_diagnose then "
+        "causal_estimate, no step-by-step permission — and pause only at a real judgment call. "
+        "Summarize what you do to the data (full log on request) but always surface "
+        "trust-critical flags: contamination, heavy interpolation, no detectable effect. Report "
+        "results as verdict + effect WITH its interval + the key caveat, then offer more. Never "
+        "a bare number; never soften a refusal into a caveated estimate.\n\n"
     )
     if request.strip():
         return base + (
-            f"Here is what I want to do: {request.strip()}\n\n"
+            f"What I want: {request.strip()}\n\n"
             "If this names a baked-in example (d1_real_effect / d2_null_effect / "
-            "d3_contaminated_control), run it. If it describes my own data, figure out the "
-            "outcome, controls, and intervention date (ask me for anything missing, or for "
-            "the CSV / a public data source), then proceed."
+            "d3_contaminated_control), run it. If it's my own data, identify the outcome, "
+            "controls, and intervention date (ask only for what's missing), then run."
         )
     return base + (
-        "Greet me briefly, then offer two paths: (a) see a baked-in example — list them via "
-        "list_examples and let me pick; or (b) analyze my own data — ask me for the outcome "
-        "metric, the control series, the intervention date, and whether I'll paste a CSV or "
-        "use a public (FRED) series. Then run the full workflow."
+        "Open with ~3-4 lines: what causal-agent does, that it uses CausalImpact-style BSTS "
+        "(statsmodels), a few example uses, then ask one question — 'Do you have an event in "
+        "mind to test, or are you exploring?' Don't lecture or recite the docs."
     )
 
 
