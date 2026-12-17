@@ -1,0 +1,8 @@
+# Only needed when running locally (e.g. Claude Code). claude.ai and ChatGPT
+# sandboxes ship these pre-installed.
+numpy
+pandas
+scipy
+statsmodels
+scikit-learn
+matplotlib

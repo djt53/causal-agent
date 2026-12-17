@@ -1,0 +1,10 @@
+{
+  "name": "causal-lab",
+  "version": "0.1.0",
+  "description": "Design, analyze, and estimate causal effects — power analysis, A/B test analysis, CausalImpact-style time series, and difference-in-differences. Approachable for a newcomer, rigorous enough for a statistician; refuses to report an effect the data can't support.",
+  "author": { "name": "David Tingle" },
+  "homepage": "https://github.com/djt53/causal-agent",
+  "repository": "https://github.com/djt53/causal-agent",
+  "license": "MIT",
+  "keywords": ["causal-inference", "experiments", "ab-testing", "power-analysis", "causalimpact", "difference-in-differences", "statistics"]
+}

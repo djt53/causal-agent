@@ -15,6 +15,50 @@ can't support**.
 > observational data. The connector was retired; this is that skill. (See the PM vault for the
 > landscape teardown and decisions.)
 
+## Install
+
+### Claude Code
+
+```
+/plugin install causal-lab --marketplace djt53/causal-agent
+```
+
+On older Claude Code versions, add the marketplace first:
+
+```
+/plugin marketplace add djt53/causal-agent
+/plugin install causal-lab@causal-agent
+```
+
+Claude Code runs the scripts on **your machine**, so you need Python 3.10+ with the
+scientific stack: `pip install -r skills/causal-lab/requirements.txt` (the skill will offer
+this if an import fails).
+
+### claude.ai / Claude Desktop
+
+1. Download `causal-lab.zip` from the [latest release](https://github.com/djt53/causal-agent/releases/latest).
+2. Make sure code execution is enabled for your account.
+3. **Customize → Skills → + → Create skill → Upload a skill**, and pick the zip.
+
+Everything runs in Claude's sandbox — nothing to install.
+
+### ChatGPT
+
+1. Download `causal-lab.zip` from the [latest release](https://github.com/djt53/causal-agent/releases/latest).
+2. **Skills → Create → Upload from your computer**, and pick the zip.
+
+Runs in ChatGPT's code sandbox — nothing to install. (Charts render a bit rougher than on
+Claude.)
+
+> Menu labels move around between app versions; if a path above doesn't match, look for
+> "Skills" in settings or the sidebar.
+
+### Build the zip yourself
+
+```bash
+./scripts/build-skill-zip.sh   # → dist/causal-lab.zip
+```
+
 ## Three entry points (all first-class)
 
 | You're doing… | Module | Scripts |
@@ -41,6 +85,7 @@ skills/causal-lab/
     data_loaders.py        CSV + curated public adapters
   references/              plain-language primer, assumptions, honest-interpretation notes
   assets/examples/         baked-in demos: real effect / null / contaminated control
+  requirements.txt         only for local runs (Claude Code); sandboxes have these
   test_causal_lab.py       known-truth tests across all modules
 ```
 
@@ -60,6 +105,9 @@ recovery.
 MVP built and verified. The method heritage: CausalImpact (Brodersen et al., 2015) for the
 observational core; standard power analysis and hypothesis tests for the experiment side.
 
-**Next:** expand `references/` to the experiment side; package for distribution (Claude
-skill/plugin, ChatGPT custom GPT — both server-free); then the real test — put it in front of
-a few real users and see if the "can I run this? / did it work?" on-ramp pulls.
+**Next:** expand `references/` to the experiment side; then the real test — put it in front
+of a few real users and see if the "can I run this? / did it work?" on-ramp pulls.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

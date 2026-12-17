@@ -1,0 +1,14 @@
+{
+  "name": "causal-agent",
+  "description": "causal-lab: experiment design, A/B analysis, and observational causal inference as an Agent Skill.",
+  "owner": {
+    "name": "David Tingle"
+  },
+  "plugins": [
+    {
+      "name": "causal-lab",
+      "source": "./",
+      "description": "Experiment design, A/B analysis, and observational causal inference (CausalImpact, DiD) as an Agent Skill."
+    }
+  ]
+}

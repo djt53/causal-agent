@@ -20,3 +20,6 @@ outputs/
 .DS_Store
 .idea/
 .vscode/
+
+# Build artifacts
+dist/

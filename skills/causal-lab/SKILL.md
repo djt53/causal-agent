@@ -13,7 +13,7 @@ description: >-
   power, incrementality, "did X cause the change in Y?", and campaign / launch /
   policy / price-change / outage impact. Runs entirely in the code-execution
   sandbox; refuses to report an effect the data can't support.
-license: proprietary
+license: MIT
 ---
 
 # Causal Lab
@@ -36,8 +36,11 @@ worse than no claim.**
 - **Transparency always.** Narrate every data transformation (what, why, how) before you
   fit. No silent reshaping.
 - **Everything runs in the code-execution sandbox** using the scripts in this skill. The
-  needed libraries (`statsmodels`, `scipy`, `scikit-learn`, `numpy`, `pandas`) are
-  pre-installed. Never ask the user to install or run anything locally.
+  needed libraries (`statsmodels`, `scipy`, `scikit-learn`, `numpy`, `pandas`,
+  `matplotlib`) are pre-installed on claude.ai and ChatGPT — never ask those users to
+  install anything. **Exception — Claude Code / local agents:** scripts run on the user's
+  own machine. If an import fails, say which package is missing and offer
+  `pip install -r <this skill's dir>/requirements.txt` (with their OK), then continue.
 
 ## The three entry points
 
